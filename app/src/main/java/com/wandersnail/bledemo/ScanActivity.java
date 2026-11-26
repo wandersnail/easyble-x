@@ -2,12 +2,14 @@ package com.wandersnail.bledemo;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.app.AlertDialog;
 import android.bluetooth.BluetoothAdapter;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
-import android.os.Build;
+import android.net.Uri;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.Menu;
 import android.view.MenuItem;
@@ -16,6 +18,7 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.app.ActivityCompat;
 
 import com.wandersnail.bledemo.databinding.ActivityScanBinding;
 
@@ -30,7 +33,6 @@ import cn.wandersnail.ble.EasyBLE;
 import cn.wandersnail.ble.ScannerType;
 import cn.wandersnail.ble.callback.ScanListener;
 import cn.wandersnail.commons.helper.PermissionsRequester2;
-import cn.wandersnail.commons.poster.ThreadMode;
 import cn.wandersnail.commons.util.ToastUtils;
 import cn.wandersnail.widget.listview.BaseListAdapter;
 import cn.wandersnail.widget.listview.BaseViewHolder;
@@ -108,13 +110,44 @@ public class ScanActivity extends BaseViewBindingActivity<ActivityScanBinding> {
                 case ScanListener.ERROR_LACK_SCAN_PERMISSION://缺少搜索权限	
                     ToastUtils.showShort("缺少搜索权限");
                     list.add(Manifest.permission.BLUETOOTH_SCAN);
-                    permissionsRequester.checkAndRequest(list);
+                    if (ActivityCompat.shouldShowRequestPermissionRationale(ScanActivity.this,
+                            Manifest.permission.BLUETOOTH_SCAN)) {
+                        permissionsRequester.checkAndRequest(list);
+                    } else {
+                        new AlertDialog.Builder(ScanActivity.this)
+                                .setTitle("需要蓝牙扫描权限")
+                                .setMessage("您已禁止应用使用蓝牙扫描权限。要正常扫描设备，请前往系统设置手动开启。")
+                                .setPositiveButton("前往设置", (dialog, which) -> {
+                                    // 构建跳转到应用详情设置页的 Intent
+                                    Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                                    Uri uri = Uri.fromParts("package", getPackageName(), null);
+                                    intent.setData(uri);
+                                    startActivity(intent);
+                                })
+                                .setNegativeButton("取消", null)
+                                .show();
+                    }
             		break;
                 case ScanListener.ERROR_LACK_CONNECT_PERMISSION://缺少连接权限
                     ToastUtils.showShort("缺少连接权限");
                     list.add(Manifest.permission.BLUETOOTH_CONNECT);
-                    permissionsRequester.checkAndRequest(list);
-                    break;
+                    if (ActivityCompat.shouldShowRequestPermissionRationale(ScanActivity.this,
+                            Manifest.permission.BLUETOOTH_SCAN)) {
+                        permissionsRequester.checkAndRequest(list);
+                    } else {
+                        new AlertDialog.Builder(ScanActivity.this)
+                                .setTitle("需要蓝牙连接权限")
+                                .setMessage("您已禁止应用使用蓝牙连接权限。要正常连接设备，请前往系统设置手动开启。")
+                                .setPositiveButton("前往设置", (dialog, which) -> {
+                                    // 构建跳转到应用详情设置页的 Intent
+                                    Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                                    Uri uri = Uri.fromParts("package", getPackageName(), null);
+                                    intent.setData(uri);
+                                    startActivity(intent);
+                                })
+                                .setNegativeButton("取消", null)
+                                .show();
+                    }
                 case ScanListener.ERROR_SCAN_FAILED://搜索失败
                     ToastUtils.showShort("搜索出错：" + errorCode);
                     break;

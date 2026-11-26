@@ -52,9 +52,19 @@ class ConnectionImpl implements Connection, ScanListener {
     private static final int MSG_DISCOVER_SERVICES = 6;
     private static final int MSG_ON_CONNECTION_STATE_CHANGE = 7;
     private static final int MSG_ON_SERVICES_DISCOVERED = 8;
+    /**
+     * 同步失败后继续执行下一个请求。用消息而不是直接调用，避免长队列连续失败时形成深递归
+     */
+    private static final int MSG_EXECUTE_NEXT_REQUEST = 9;
 
     private static final int MSG_ARG_NONE = 0;
     private static final int MSG_ARG_RECONNECT = 1;
+
+    /**
+     * 请求队列最大长度。批量发送时调用方可能在短时间内灌入海量请求，
+     * 不设上限会让队列无限增长，后续排空时长时间占用主线程
+     */
+    private static final int MAX_REQUEST_QUEUE_SIZE = 200;
 
     private final BluetoothAdapter bluetoothAdapter;
     private final Device device;
@@ -764,6 +774,9 @@ class ConnectionImpl implements Connection, ScanListener {
                     case MSG_TIMER://定时器
                         connection.doTimer();
                         break;
+                    case MSG_EXECUTE_NEXT_REQUEST://上一条请求同步失败，继续下一条
+                        connection.executeNextRequest();
+                        break;
                     case MSG_DISCOVER_SERVICES://执行发现服务
                     case MSG_ON_CONNECTION_STATE_CHANGE://连接状态变化
                     case MSG_ON_SERVICES_DISCOVERED://服务已发现
@@ -790,6 +803,13 @@ class ConnectionImpl implements Connection, ScanListener {
                 if (currentRequest == null) {
                     executeRequest(request);
                 } else {
+                    if (requestQueue.size() >= MAX_REQUEST_QUEUE_SIZE) {
+                        //队列已满，直接失败，避免批量发送时请求无限堆积
+                        handleFailedCallback(request, REQUEST_FAIL_TYPE_REQUEST_FAILED, false);
+                        logE(Logger.TYPE_REQUEST_FAILED, "request queue is full! [size: %d, addr: %s]",
+                                requestQueue.size(), device.address);
+                        return;
+                    }
                     //根据优化级将请求插入队列中
                     int index = -1;
                     for (int i = 0; i < requestQueue.size(); i++) {
@@ -817,6 +837,14 @@ class ConnectionImpl implements Connection, ScanListener {
         }
     }
 
+    /**
+     * 执行下一个请求。
+     * <p>
+     * 注意：请求同步失败时不要在这里递归调用自身。大量请求都立即失败时（gatt 为空、特征不存在、
+     * writeCharacteristic 返回 false 等），递归深度会等于队列长度（线上出现过一万六千层），
+     * 且每层都往主线程消息队列塞超时消息，导致主线程长时间不可用。同步失败的后续统一走
+     * {@link #MSG_EXECUTE_NEXT_REQUEST} 消息，由主线程逐条推进。
+     */
     private void executeNextRequest() {
         synchronized (this) {
             connHandler.removeMessages(MSG_REQUEST_TIMEOUT);
@@ -1013,7 +1041,8 @@ class ConnectionImpl implements Connection, ScanListener {
         if (enableNotificationOrIndicationFail(((int) request.value) == 1,
                 request.type == RequestType.SET_NOTIFICATION, characteristic)) {
             handleGattStatusFailed(-1);
-            executeNextRequest();
+            //同步失败后继续下一条，走消息避免长队列连续失败时递归加深调用栈
+            connHandler.sendEmptyMessage(MSG_EXECUTE_NEXT_REQUEST);
         }
     }
     
@@ -1040,7 +1069,8 @@ class ConnectionImpl implements Connection, ScanListener {
     private void handleFailedCallback(GenericRequest request, int failType, int status, boolean executeNext) {
         notifyRequestFailed(request, failType, status);
         if (executeNext) {
-            executeNextRequest();
+            //用一个消息推进下一个请求，避免同步递归
+            connHandler.sendEmptyMessage(MSG_EXECUTE_NEXT_REQUEST);
         }
     }
     

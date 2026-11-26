@@ -19,11 +19,11 @@ import java.util.Objects;
  * author: zengfansheng
  */
 public class Device implements Comparable<Device>, Cloneable, Parcelable {
-    private final BluetoothDevice originDevice;
+    private final transient BluetoothDevice originDevice;
     ConnectionState connectionState = ConnectionState.DISCONNECTED;
     @RequiresApi(Build.VERSION_CODES.LOLLIPOP)
     @Nullable
-    ScanResult scanResult;
+    transient ScanResult scanResult;
     @Nullable
     byte[] scanRecord;
     String name = "";
