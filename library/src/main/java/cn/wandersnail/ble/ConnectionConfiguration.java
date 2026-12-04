@@ -26,6 +26,11 @@ public class ConnectionConfiguration {
     int discoverServicesDelayMillis = 600;
     int connectTimeoutMillis = 10000;
     int requestTimeoutMillis = 3000;
+    /**
+     * 待执行请求队列上限。批量写场景需要比普通命令更大的队列，
+     * 调用方可通过 {@link #setMaxRequestQueueSize(int)} 按业务调整
+     */
+    int maxRequestQueueSize = 2000;
     int tryReconnectMaxTimes = TRY_RECONNECT_TIMES_INFINITE;
     int reconnectImmediatelyMaxTimes = 3;
     boolean isAutoReconnect = true;
@@ -85,6 +90,21 @@ public class ConnectionConfiguration {
             this.requestTimeoutMillis = requestTimeoutMillis;
         }
         return this;
+    }
+
+    /**
+     * 待执行请求队列上限，默认2000。批量发送文件时可按文件大小调大，
+     * 但更推荐调用方控制发送节奏，不要一次灌入整个文件。
+     */
+    public ConnectionConfiguration setMaxRequestQueueSize(int maxRequestQueueSize) {
+        if (maxRequestQueueSize > 0) {
+            this.maxRequestQueueSize = maxRequestQueueSize;
+        }
+        return this;
+    }
+
+    public int getMaxRequestQueueSize() {
+        return maxRequestQueueSize;
     }
 
     /**

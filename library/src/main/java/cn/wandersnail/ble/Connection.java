@@ -35,6 +35,10 @@ public interface Connection {
     int REQUEST_FAIL_TYPE_REQUEST_TIMEOUT = 7;
     int REQUEST_FAIL_TYPE_CONNECTION_DISCONNECTED = 8;
     int REQUEST_FAIL_TYPE_CONNECTION_RELEASED = 9;
+    /**
+     * 请求队列已满。调用方不要把它当普通写失败立即重试，否则会继续撞上限
+     */
+    int REQUEST_FAIL_TYPE_REQUEST_QUEUE_FULL = 10;
 
     //----------连接超时类型---------
     int TIMEOUT_TYPE_CANNOT_DISCOVER_DEVICE = 0;

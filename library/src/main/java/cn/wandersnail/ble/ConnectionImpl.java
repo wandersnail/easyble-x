@@ -61,10 +61,9 @@ class ConnectionImpl implements Connection, ScanListener {
     private static final int MSG_ARG_RECONNECT = 1;
 
     /**
-     * 请求队列最大长度。批量发送时调用方可能在短时间内灌入海量请求，
-     * 不设上限会让队列无限增长，后续排空时长时间占用主线程
+     * 请求队列代次。清队列/断开后递增，避免此前投递的推进消息误伤新请求
      */
-    private static final int MAX_REQUEST_QUEUE_SIZE = 200;
+    private volatile int requestGeneration;
 
     private final BluetoothAdapter bluetoothAdapter;
     private final Device device;
@@ -775,7 +774,10 @@ class ConnectionImpl implements Connection, ScanListener {
                         connection.doTimer();
                         break;
                     case MSG_EXECUTE_NEXT_REQUEST://上一条请求同步失败，继续下一条
-                        connection.executeNextRequest();
+                        //队列已清过时，旧消息必须丢弃，否则会删掉新请求的超时并把currentRequest置空
+                        if (msg.obj instanceof Integer && (Integer) msg.obj == connection.requestGeneration) {
+                            connection.executeNextRequest();
+                        }
                         break;
                     case MSG_DISCOVER_SERVICES://执行发现服务
                     case MSG_ON_CONNECTION_STATE_CHANGE://连接状态变化
@@ -798,43 +800,56 @@ class ConnectionImpl implements Connection, ScanListener {
     private void enqueue(GenericRequest request) {
         if (isReleased) {
             handleFailedCallback(request, REQUEST_FAIL_TYPE_CONNECTION_RELEASED, false);
-        } else {
-            synchronized (this) {
-                if (currentRequest == null) {
-                    executeRequest(request);
-                } else {
-                    if (requestQueue.size() >= MAX_REQUEST_QUEUE_SIZE) {
-                        //队列已满，直接失败，避免批量发送时请求无限堆积
-                        handleFailedCallback(request, REQUEST_FAIL_TYPE_REQUEST_FAILED, false);
-                        logE(Logger.TYPE_REQUEST_FAILED, "request queue is full! [size: %d, addr: %s]",
-                                requestQueue.size(), device.address);
-                        return;
-                    }
-                    //根据优化级将请求插入队列中
-                    int index = -1;
-                    for (int i = 0; i < requestQueue.size(); i++) {
-                        GenericRequest req = requestQueue.get(i);
-                        if (req.priority >= request.priority) {
-                            if (i < requestQueue.size() - 1) {
-                                if (requestQueue.get(i + 1).priority < request.priority) {
-                                    index = i + 1;
-                                    break;
-                                }
-                            } else {
+            return;
+        }
+        boolean queueFull = false;
+        int maxQueueSize = configuration.getMaxRequestQueueSize();
+        synchronized (this) {
+            if (currentRequest == null) {
+                executeRequest(request);
+            } else if (requestQueue.size() >= maxQueueSize && request.priority <= 0) {
+                //普通请求队列已满，直接失败，避免批量发送时请求无限堆积；高优先级请求允许插队
+                queueFull = true;
+            } else {
+                //根据优先级将请求插入队列中
+                int index = -1;
+                for (int i = 0; i < requestQueue.size(); i++) {
+                    GenericRequest req = requestQueue.get(i);
+                    if (req.priority >= request.priority) {
+                        if (i < requestQueue.size() - 1) {
+                            if (requestQueue.get(i + 1).priority < request.priority) {
                                 index = i + 1;
+                                break;
                             }
+                        } else {
+                            index = i + 1;
                         }
                     }
-                    if (index == -1) {
-                        requestQueue.add(0, request);
-                    } else if (index >= requestQueue.size()) {
-                        requestQueue.add(request);
-                    } else {
-                        requestQueue.add(index, request);
-                    }
+                }
+                if (index == -1) {
+                    requestQueue.add(0, request);
+                } else if (index >= requestQueue.size()) {
+                    requestQueue.add(request);
+                } else {
+                    requestQueue.add(index, request);
                 }
             }
         }
+        //用户回调不要放在synchronized内派发
+        if (queueFull) {
+            handleFailedCallback(request, REQUEST_FAIL_TYPE_REQUEST_QUEUE_FULL, false);
+            logE(Logger.TYPE_REQUEST_FAILED, "request queue is full! [size: %d, limit: %d, addr: %s]",
+                    requestQueue.size(), maxQueueSize, device.address);
+        }
+    }
+
+    /**
+     * 投递推进消息。先清掉尚未处理的同类消息，避免同一个失败投递多条推进；
+     * 消息携带队列代次，清队列后旧消息会被Handler丢弃。
+     */
+    private void sendExecuteNextRequest() {
+        connHandler.removeMessages(MSG_EXECUTE_NEXT_REQUEST);
+        connHandler.sendMessage(Message.obtain(connHandler, MSG_EXECUTE_NEXT_REQUEST, requestGeneration));
     }
 
     /**
@@ -842,11 +857,13 @@ class ConnectionImpl implements Connection, ScanListener {
      * <p>
      * 注意：请求同步失败时不要在这里递归调用自身。大量请求都立即失败时（gatt 为空、特征不存在、
      * writeCharacteristic 返回 false 等），递归深度会等于队列长度（线上出现过一万六千层），
-     * 且每层都往主线程消息队列塞超时消息，导致主线程长时间不可用。同步失败的后续统一走
+     * 且每层都往主线程消息队列塞超时消息，导致主线程长时间不可用。异步推进统一走
      * {@link #MSG_EXECUTE_NEXT_REQUEST} 消息，由主线程逐条推进。
      */
     private void executeNextRequest() {
         synchronized (this) {
+            //直接推进时取消尚未处理的推进消息，避免重复跳过请求
+            connHandler.removeMessages(MSG_EXECUTE_NEXT_REQUEST);
             connHandler.removeMessages(MSG_REQUEST_TIMEOUT);
             if (requestQueue.isEmpty()) {
                 currentRequest = null;
@@ -995,15 +1012,10 @@ class ConnectionImpl implements Connection, ScanListener {
         }
     }
 
-    //不等待写入结果时，逐包通过Handler调度写入，避免在调用线程中睡眠
+    //不等待写入结果时，逐包通过Handler调度写入，避免递归加深调用栈
     private void writePackagesNoWait(GenericRequest request, BluetoothGattCharacteristic characteristic,
                                      List<byte[]> packages, int index) {
         if (isReleased || request != currentRequest) {
-            return;
-        }
-        int delay = request.writeOptions.packageWriteDelayMillis;
-        if (index > 0 && delay > 0) {
-            connHandler.postDelayed(() -> writePackagesNoWait(request, characteristic, packages, index), delay);
             return;
         }
         byte[] bytes = packages.get(index);
@@ -1012,7 +1024,14 @@ class ConnectionImpl implements Connection, ScanListener {
         }
         printWriteLog(request, index + 1, packages.size(), bytes);
         if (index < packages.size() - 1) {
-            writePackagesNoWait(request, characteristic, packages, index + 1);
+            //下一包交给主线程Handler调度，delay为0时也不直接递归
+            Runnable next = () -> writePackagesNoWait(request, characteristic, packages, index + 1);
+            int delay = request.writeOptions.packageWriteDelayMillis;
+            if (delay > 0) {
+                connHandler.postDelayed(next, delay);
+            } else {
+                connHandler.post(next);
+            }
         } else {
             //全部分包写入完成
             notifyCharacteristicWrite(request, (byte[]) request.value);
@@ -1042,7 +1061,7 @@ class ConnectionImpl implements Connection, ScanListener {
                 request.type == RequestType.SET_NOTIFICATION, characteristic)) {
             handleGattStatusFailed(-1);
             //同步失败后继续下一条，走消息避免长队列连续失败时递归加深调用栈
-            connHandler.sendEmptyMessage(MSG_EXECUTE_NEXT_REQUEST);
+            sendExecuteNextRequest();
         }
     }
     
@@ -1069,8 +1088,10 @@ class ConnectionImpl implements Connection, ScanListener {
     private void handleFailedCallback(GenericRequest request, int failType, int status, boolean executeNext) {
         notifyRequestFailed(request, failType, status);
         if (executeNext) {
+            //失败请求不应再被超时回调命中，先移除超时再投递推进，避免重复失败/跳过下一个请求
+            connHandler.removeMessages(MSG_REQUEST_TIMEOUT);
             //用一个消息推进下一个请求，避免同步递归
-            connHandler.sendEmptyMessage(MSG_EXECUTE_NEXT_REQUEST);
+            sendExecuteNextRequest();
         }
     }
     
@@ -1303,17 +1324,20 @@ class ConnectionImpl implements Connection, ScanListener {
         synchronized (this) {
             requestQueue.clear();
             currentRequest = null;
+            requestGeneration++;
+            connHandler.removeMessages(MSG_REQUEST_TIMEOUT);
+            connHandler.removeMessages(MSG_EXECUTE_NEXT_REQUEST);
         }
     }
 
     @Override
     public void clearRequestQueueByType(@Nullable RequestType type) {
+        if (type == null) {
+            clearRequestQueue();
+            return;
+        }
+        boolean needAdvance = false;
         synchronized (this) {
-            if (type == null) {
-                requestQueue.clear();
-                currentRequest = null;
-                return;
-            }
             Iterator<GenericRequest> it = requestQueue.iterator();
             while (it.hasNext()) {
                 GenericRequest request = it.next();
@@ -1323,7 +1347,15 @@ class ConnectionImpl implements Connection, ScanListener {
             }
             if (currentRequest != null && currentRequest.type == type) {
                 currentRequest = null;
+                needAdvance = true;
+                requestGeneration++;
+                connHandler.removeMessages(MSG_REQUEST_TIMEOUT);
+                connHandler.removeMessages(MSG_EXECUTE_NEXT_REQUEST);
             }
+        }
+        //清掉当前请求后要主动推进，否则剩余请求会被挂着，直到新请求进来才绕过队列执行
+        if (needAdvance) {
+            executeNextRequest();
         }
     }
 
@@ -1331,15 +1363,18 @@ class ConnectionImpl implements Connection, ScanListener {
      * 清空请求队列并触发通知事件
      */
     private void clearRequestQueueAndNotify() {
+        List<GenericRequest> failedRequests = new ArrayList<>();
         synchronized (this) {
-            for (GenericRequest request : requestQueue) {
-                handleFailedCallback(request, REQUEST_FAIL_TYPE_CONNECTION_DISCONNECTED, false);
-            }
+            failedRequests.addAll(requestQueue);
             if (currentRequest != null) {
-                handleFailedCallback(currentRequest, REQUEST_FAIL_TYPE_CONNECTION_DISCONNECTED, false);
+                failedRequests.add(currentRequest);
             }
+            clearRequestQueue();
         }
-        clearRequestQueue();
+        //用户回调在锁外派发，避免回调里重入连接API造成死锁
+        for (GenericRequest request : failedRequests) {
+            handleFailedCallback(request, REQUEST_FAIL_TYPE_CONNECTION_DISCONNECTED, false);
+        }
     }
 
     @NonNull

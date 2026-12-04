@@ -132,7 +132,7 @@ public class ScanActivity extends BaseViewBindingActivity<ActivityScanBinding> {
                     ToastUtils.showShort("缺少连接权限");
                     list.add(Manifest.permission.BLUETOOTH_CONNECT);
                     if (ActivityCompat.shouldShowRequestPermissionRationale(ScanActivity.this,
-                            Manifest.permission.BLUETOOTH_SCAN)) {
+                            Manifest.permission.BLUETOOTH_CONNECT)) {
                         permissionsRequester.checkAndRequest(list);
                     } else {
                         new AlertDialog.Builder(ScanActivity.this)
@@ -148,6 +148,7 @@ public class ScanActivity extends BaseViewBindingActivity<ActivityScanBinding> {
                                 .setNegativeButton("取消", null)
                                 .show();
                     }
+                    break;
                 case ScanListener.ERROR_SCAN_FAILED://搜索失败
                     ToastUtils.showShort("搜索出错：" + errorCode);
                     break;
