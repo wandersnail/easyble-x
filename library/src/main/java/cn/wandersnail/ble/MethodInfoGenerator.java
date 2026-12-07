@@ -53,6 +53,16 @@ class MethodInfoGenerator {
                 new MethodInfo.Parameter(byte[].class, value));
     }
 
+    /**
+     * 带分包信息的写回调：方法与旧回调同名，靠参数类型区分，反射分发按参数类型精确匹配
+     */
+    static MethodInfo onCharacteristicWrite(Request request, int chunkIndex, int totalChunkCount,
+                                            byte[] value, byte[] data) {
+        return new MethodInfo("onCharacteristicWrite", new MethodInfo.Parameter(Request.class, request),
+                new MethodInfo.Parameter(int.class, chunkIndex), new MethodInfo.Parameter(int.class, totalChunkCount),
+                new MethodInfo.Parameter(byte[].class, value), new MethodInfo.Parameter(byte[].class, data));
+    }
+
     static MethodInfo onRssiRead(Request request, int rssi) {
         return new MethodInfo("onRssiRead", new MethodInfo.Parameter(Request.class, request),
                 new MethodInfo.Parameter(int.class, rssi));

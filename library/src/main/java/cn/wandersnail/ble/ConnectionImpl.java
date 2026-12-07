@@ -206,20 +206,26 @@ class ConnectionImpl implements Connection, ScanListener {
             if (currentRequest != null && currentRequest.type == RequestType.WRITE_CHARACTERISTIC &&
                     currentRequest.writeOptions.isWaitWriteResult) {
                 if (status == BluetoothGatt.GATT_SUCCESS) {
+                    //分包信息需要在每包回调时提供，无论日志是否开启都要计算
+                    byte[] data = (byte[]) currentRequest.value;//完整包数据
+                    int packageSize = currentRequest.writeOptions.packageSize;
+                    int total = data.length / packageSize + (data.length % packageSize == 0 ? 0 : 1);
+                    int progress;
+                    if (currentRequest.remainQueue == null || currentRequest.remainQueue.isEmpty()) {
+                        progress = total;
+                    } else {
+                        progress = total - currentRequest.remainQueue.size();
+                    }
+                    byte[] chunk = characteristic.getValue() != null ? characteristic.getValue() : currentRequest.sendingBytes;
                     if (logger.isEnabled()) {
-                        byte[] data = (byte[]) currentRequest.value;//完整包数据
-                        int packageSize = currentRequest.writeOptions.packageSize;
-                        int total = data.length / packageSize + (data.length % packageSize == 0 ? 0 : 1);
-                        int progress;
-                        if (currentRequest.remainQueue == null || currentRequest.remainQueue.isEmpty()) {
-                            progress = total;
-                        } else {
-                            progress = total - currentRequest.remainQueue.size();
-                        }
-                        printWriteLog(currentRequest, progress, total, characteristic.getValue());
+                        printWriteLog(currentRequest, progress, total, chunk);
+                    }
+                    //每包都回调带分包信息的新接口，chunkIndex 从0开始
+                    if (chunk != null) {
+                        notifyCharacteristicWriteChunk(currentRequest, progress - 1, total, chunk, data);
                     }
                     if (currentRequest.remainQueue == null || currentRequest.remainQueue.isEmpty()) {
-                        notifyCharacteristicWrite(currentRequest, (byte[]) currentRequest.value);
+                        notifyCharacteristicWrite(currentRequest, data);
                         executeNextRequest();
                     } else {
                         connHandler.removeMessages(MSG_REQUEST_TIMEOUT);
@@ -1001,6 +1007,7 @@ class ConnectionImpl implements Connection, ScanListener {
                 request.sendingBytes = value;
                 if (write(request, characteristic, value)) {
                     if (!options.isWaitWriteResult) {
+                        notifyCharacteristicWriteChunk(request, 0, 1, value, value);
                         notifyCharacteristicWrite(request, value);
                         printWriteLog(request, 1, 1, value);
                         executeNextRequest();
@@ -1023,6 +1030,8 @@ class ConnectionImpl implements Connection, ScanListener {
             return;
         }
         printWriteLog(request, index + 1, packages.size(), bytes);
+        //每包都回调带分包信息的新接口
+        notifyCharacteristicWriteChunk(request, index, packages.size(), bytes, (byte[]) request.value);
         if (index < packages.size() - 1) {
             //下一包交给主线程Handler调度，delay为0时也不直接递归
             Runnable next = () -> writePackagesNoWait(request, characteristic, packages, index + 1);
@@ -1208,6 +1217,20 @@ class ConnectionImpl implements Connection, ScanListener {
 
     private void notifyCharacteristicWrite(GenericRequest request, byte[] value) {
         MethodInfo info = MethodInfoGenerator.onCharacteristicWrite(request, value);
+        handleCallbacks(request.callback, info);
+    }
+
+    /**
+     * 带分包信息的写回调，每写入一个分包通知一次
+     *
+     * @param chunkIndex      从0开始的包序号
+     * @param totalChunkCount 总包数
+     * @param value           本次分包数据
+     * @param data            完整数据
+     */
+    private void notifyCharacteristicWriteChunk(GenericRequest request, int chunkIndex, int totalChunkCount,
+                                                byte[] value, byte[] data) {
+        MethodInfo info = MethodInfoGenerator.onCharacteristicWrite(request, chunkIndex, totalChunkCount, value, data);
         handleCallbacks(request.callback, info);
     }
 
