@@ -688,8 +688,17 @@ class ConnectionImpl implements Connection, ScanListener {
             handleFailedCallback(request, REQUEST_FAIL_TYPE_GATT_IS_NULL, true);
             return false;
         }
-        if (!bluetoothGatt.writeCharacteristic(characteristic)) {
-            handleWriteFailed(request);
+        try {
+            if (!bluetoothGatt.writeCharacteristic(characteristic)) {
+                handleWriteFailed(request);
+                return false;
+            }
+        } catch (Throwable e) {
+            if (e instanceof SecurityException && e.getMessage() != null && e.getMessage().contains("BLUETOOTH_PRIVILEGED")) {
+                handleFailedCallback(request, REQUEST_FAIL_TYPE_RESTRICTED_CHARACTERISTIC, true);
+            } else {
+                handleWriteFailed(request);
+            }
             return false;
         }
         // 重新设置超时，避免发送大包数据时触发默认超时
@@ -880,6 +889,20 @@ class ConnectionImpl implements Connection, ScanListener {
     }
 
     private void executeRequest(GenericRequest request) {
+        try {
+            executeRequestInternal(request);
+        } catch (Throwable e) {
+            // 系统对 HID(0x1812)/FIDO/LE Audio 等受限服务的特征读写会同步抛 SecurityException
+            // （要求签名级 BLUETOOTH_PRIVILEGED，普通应用拿不到），走正常失败回调而不是崩溃
+            if (e instanceof SecurityException && e.getMessage() != null && e.getMessage().contains("BLUETOOTH_PRIVILEGED")) {
+                handleFailedCallback(request, REQUEST_FAIL_TYPE_RESTRICTED_CHARACTERISTIC, true);
+                return;
+            }
+            handleFailedCallback(request, REQUEST_FAIL_TYPE_REQUEST_FAILED, true);
+        }
+    }
+
+    private void executeRequestInternal(GenericRequest request) {
         currentRequest = request;
         connHandler.sendMessageDelayed(Message.obtain(connHandler, MSG_REQUEST_TIMEOUT, request), configuration.requestTimeoutMillis);
         if (bluetoothAdapter.isEnabled()) {

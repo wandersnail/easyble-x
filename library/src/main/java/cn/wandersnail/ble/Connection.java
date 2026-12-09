@@ -39,6 +39,10 @@ public interface Connection {
      * 请求队列已满。调用方不要把它当普通写失败立即重试，否则会继续撞上限
      */
     int REQUEST_FAIL_TYPE_REQUEST_QUEUE_FULL = 10;
+    /**
+     * 操作了受限服务的特征
+     */
+    int REQUEST_FAIL_TYPE_RESTRICTED_CHARACTERISTIC = 11;
 
     //----------连接超时类型---------
     int TIMEOUT_TYPE_CANNOT_DISCOVER_DEVICE = 0;

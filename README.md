@@ -3,10 +3,10 @@
 > 面向硬件工程师、嵌入式开发者、电子爱好者的蓝牙调试工具，同时支持BLE低功耗蓝牙与SPP串口蓝牙，一站式完成蓝牙设备测试。各大应用市场搜索【蓝牙工坊】安装即可。
 
 <div align="center">
-    <img src="https://cdn-app-screenshot.pgyer.com/5/1/1/d/7/511d76aee3299e3fef824a52982a43aa?x-oss-process=image/resize,m_lfit,h_528,w_528/format,jpg" width=150>
-    <img src="https://cdn-app-screenshot.pgyer.com/d/5/d/c/f/d5dcf8ba7d21f9d7357df416680cdcf4?x-oss-process=image/resize,m_lfit,h_528,w_528/format,jpg" width=150>
-    <img src="https://cdn-app-screenshot.pgyer.com/4/9/6/1/3/496137b00e186c6142592fd395c18a61?x-oss-process=image/resize,m_lfit,h_528,w_528/format,jpg" width=150>
-    <img src="https://cdn-app-screenshot.pgyer.com/8/f/7/5/b/8f75b7822dd33d0edd5d63e9503e3c69?x-oss-process=image/resize,m_lfit,h_528,w_528/format,jpg" width=150>
+    <img src="https://cdn-app-screenshot.pgyer.com/1/d/e/9/7/1de9727eb5fd14874751e50070be7fd2?x-oss-process=image/format,jpg" width=150>
+    <img src="https://cdn-app-screenshot.pgyer.com/4/6/9/3/7/46937821e970670e2bb9bcf86304d5ab?x-oss-process=image/format,jpg" width=150>
+    <img src="https://cdn-app-screenshot.pgyer.com/6/0/7/3/4/60734322d1ba284ebf45f84285b0fc2c?x-oss-process=image/format,jpg" width=150>
+    <img src="https://cdn-app-screenshot.pgyer.com/0/7/8/2/f/0782f4d6e0bb92e579b69da37acd7d65?x-oss-process=image/format,jpg" width=150>
 </div>
 
 ✅ 实时日志打印，数据秒级展示，支持日志持久化本地保存，调试过程数据不丢失；
@@ -20,6 +20,10 @@
 ✅ 支持横屏调试，更大打印区，实时日志一目了然；
 
 ✅ 支持PC桥接，让没有蓝牙的电脑，同样可以向设备收发数据；
+
+✅ 支持自动校验每帧数据，确保数据完整性；
+
+✅ 支持数值监测，实时数据变化可视化图表显示；
 
 ✅ 支持自动化流程，把读写特征、开启关闭通知、延时保存成节点，一键按顺序自动执行，支持期望值校验（相等/包含/前缀/掩码）、失败重试与跳转、变量引用。
 
